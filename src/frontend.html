@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Coordinator Control</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+      line-height: 1.6;
+    }
+    .section {
+      margin-bottom: 20px;
+      padding: 15px;
+      border: 1px solid #ddd;
+      border-radius: 5px;
+      background-color: #f9f9f9;
+    }
+    h2, h3 {
+      color: #333;
+    }
+    #fileContent {
+      background: #f5f5f5;
+      padding: 10px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      white-space: pre-wrap;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    #status {
+      margin: 10px 0;
+      padding: 8px;
+      border-radius: 4px;
+    }
+    .success {
+      background-color: #dff0d8;
+      color: #3c763d;
+    }
+    .error {
+      background-color: #f2dede;
+      color: #a94442;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 15px;
+    }
+    th, td {
+      border: 1px solid #ddd;
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background-color: #f2f2f2;
+    }
+    tr:nth-child(even) {
+      background-color: #f9f9f9;
+    }
+    button {
+      padding: 8px 15px;
+      background-color: #4CAF50;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #45a049;
+    }
+    .file-info {
+      margin-top: 10px;
+      font-style: italic;
+      color: #666;
+    }
+    #loadingPDF {
+      display: none;
+      color: #666;
+    }
+  </style>
+  <!-- PDF.js library for PDF text extraction -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.min.js"></script>
+</head>
+<body>
+  <div class="section">
+    <h2>Distributed Word Counter</h2>
+  </div>
+
+  <div class="section">
+    <h3>Upload File</h3>
+    <input type="file" id="fileInput" accept=".txt,.pdf">
+    <div class="file-info">Supported formats: .txt, .pdf</div>
+    <button onclick="uploadFile()">Upload & Process</button>
+    <div id="loadingPDF">Extracting text from PDF... This may take a moment for large files.</div>
+    <div id="status"></div>
+  </div>
+
+  <div class="section">
+    <h3>File Content</h3>
+    <pre id="fileContent">No file selected</pre>
+  </div>
+
+  <div class="section">
+    <h3>Word Count Results</h3>
+    <div id="resultsTable"></div>
+  </div>
+
+<script>
+    // Set PDF.js worker path
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.11.338/pdf.worker.min.js';
+
+    let pollingInterval = null;
+
+    function uploadFile() {
+        const fileInput = document.getElementById('fileInput');
+        const status = document.getElementById('status');
+        const fileContent = document.getElementById('fileContent');
+        const loadingPDF = document.getElementById('loadingPDF');
+
+        if (fileInput.files.length === 0) {
+            status.textContent = "Please select a file first.";
+            status.className = "error";
+            return;
+        }
+
+        const file = fileInput.files[0];
+        const isPDF = file.name.toLowerCase().endsWith('.pdf');
+
+        status.textContent = "Processing file...";
+        status.className = "";
+
+        if (isPDF) {
+            // Handle PDF file
+            loadingPDF.style.display = 'block';
+            extractTextFromPDF(file)
+                .then(text => {
+                    fileContent.textContent = text;
+                    loadingPDF.style.display = 'none';
+                    uploadToServer(text, false);
+                })
+                .catch(error => {
+                    loadingPDF.style.display = 'none';
+                    status.textContent = "Error extracting text from PDF: " + error.message;
+                    status.className = "error";
+                    console.error('PDF extraction error:', error);
+                });
+        } else {
+            // Handle text file
+            const reader = new FileReader();
+            
+            reader.onload = function(e) {
+                const content = e.target.result;
+                fileContent.textContent = content;
+                uploadToServer(content, false)
+            };
+            
+            reader.onerror = function() {
+                status.textContent = "Error reading text file";
+                status.className = "error";
+            };
+            
+            reader.readAsText(file);
+        }
+    }
+
+    async function extractTextFromPDF(file) {
+        return new Promise((resolve, reject) => {
+            const fileReader = new FileReader();
+            
+            fileReader.onload = async function() {
+                try {
+                    const typedArray = new Uint8Array(this.result);
+                    const pdf = await pdfjsLib.getDocument(typedArray).promise;
+                    let fullText = '';
+                    
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        const textItems = textContent.items.map(item => item.str);
+                        fullText += textItems.join(' ') + '\n';
+                    }
+                    
+                    resolve(fullText);
+                } catch (error) {
+                    reject(error);
+                }
+            };
+            
+            fileReader.onerror = reject;
+            fileReader.readAsArrayBuffer(file);
+        });
+    }
+
+    function uploadToServer(content, isBinary) {
+        const status = document.getElementById('status');
+        
+        fetch('http://localhost:8000/upload', {
+            method: 'POST',
+            headers: isBinary ? {} : { 'Content-Type': 'text/plain' },
+            body: content,
+            mode: 'cors'
+        })
+        .then(response => {
+            if (!response.ok) throw new Error('Network response was not ok');
+            return response.text();
+        })
+        .then(data => {
+            status.textContent = "File uploaded and processing started!";
+            status.className = "success";
+            startPolling();
+        })
+        .catch(error => {
+            status.textContent = "Error: " + error.message;
+            status.className = "error";
+            console.error('Error:', error);
+        });
+    }
+
+    function startPolling() {
+        const status = document.getElementById('status');
+        status.textContent = "Processing file... Please wait";
+        status.className = "";
+
+        if (pollingInterval) {
+            clearInterval(pollingInterval);
+        }
+
+        pollingInterval = setInterval(() => {
+            fetch('http://localhost:8005/getResults')
+                .then(response => {
+                    if (!response.ok) {
+                        if (response.status === 202) {
+                            return response.json().then(data => ({ status: "processing" }));
+                        }
+                        throw new Error('Network response was not ok');
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    if (data.status === "processing") {
+                        console.log("Processing...");
+                    } else {
+                        clearInterval(pollingInterval);
+                        pollingInterval = null;
+                        status.textContent = "Processing complete!";
+                        status.className = "success";
+                        displayResults(data);
+                    }
+                })
+                .catch(error => {
+                    console.error('Polling error:', error);
+                });
+        }, 2000); 
+    }
+
+    function displayResults(results) {
+        const resultsTable = document.getElementById('resultsTable');
+        
+        let tableHTML = `
+            <table>
+                <thead>
+                    <tr>
+                        <th>Starting Letter</th>
+                        <th>Word Count</th>
+                        <th>Words</th>
+                    </tr>
+                </thead>
+                <tbody>
+        `;
+
+        const sortedLetters = Object.keys(results).sort();
+        
+        for (const letter of sortedLetters) {
+            const words = results[letter];
+            const wordCount = Object.keys(words).length;
+            const wordList = Object.keys(words).join(', ');
+            
+            tableHTML += `
+                <tr>
+                    <td>${letter.toUpperCase()}</td>
+                    <td>${wordCount}</td>
+                    <td>${wordList}</td>
+                </tr>
+            `;
+        }
+
+        tableHTML += `
+                </tbody>
+            </table>
+        `;
+
+        resultsTable.innerHTML = tableHTML;
+    }
+</script>
+</body>
+</html>

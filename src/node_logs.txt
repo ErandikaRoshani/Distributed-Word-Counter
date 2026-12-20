@@ -1,0 +1,5 @@
+2025-03-21T15:21:25.4387141 - Assigned role: Proposer
+2025-03-21T15:21:29.7878449 - Assigned role: Proposer
+2025-03-21T15:21:35.874204 - Assigned role: Acceptor
+2025-03-21T15:21:43.8888618 - Assigned role: Acceptor
+2025-03-21T15:21:53.9481888 - Assigned role: Learner
